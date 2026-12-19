@@ -507,3 +507,255 @@ def detect_intent(text: str) -> str:
         if re.search(pattern, low):
             return name
     return "default"
+
+
+# ================== АНИМЕ ==================
+FREE_ANIME = [
+    "Frieren — спокойное фэнтези про эльфийку, которая переживает людей.",
+    "Spice and Wolf — торговля, волчица и много разговоров. Уютно.",
+    "Mob Psycho 100 — комедия про эмоции и контроль. Студия Bones.",
+    "Mushoku Tensei — персонаж вырастает из ничего. Первые сезоны цепляют.",
+]
+PREMIUM_ANIME = FREE_ANIME + [
+    "Kaguya-sama — психологическая комедия про двух гениев, которые боятся признаться.",
+    "Vinland Saga — жёсткая драма про викингов и месть, второй сезон сильнее первого.",
+    "Dungeon Meshi — подземелья, монстры и рецепты. Странно, но очень вкусно.",
+    "Violet Evergarden — про письма и чувства. Возьми платки.",
+    "Mushoku Tensei II — продолжение, стало серьёзнее.",
+    "Ookami to Koushinryou — тот же Spice and Wolf, но больше шерсти.",
+    "Cowboy Bebop — джаз, космос и депрессия. Классика, спорить не буду.",
+    "Haikyu!! — волейбол, который смотришь с сердцебиением.",
+    "Made in Abyss — красиво и страшно. Не спеши смотреть вечером.",
+    "Chainsaw Man — бешеный темп и отличные тёмные шутки.",
+]
+
+
+# ================== ИГРЫ ==================
+QUIZ = [
+    ("Как называется фэнтези про эльфийку, которая переживает людей?", ["Frieren", "Mushoku Tensei", "Vinland Saga"], 0),
+    ("Как зовут волчицу из Spice and Wolf?", ["Холо", "Рин", "Мирай"], 0),
+    ("Какая студия делала Mob Psycho 100?", ["Bones", "MAPPA", "Kyoto Animation"], 0),
+    ("Что значит «сёнен»?", ["Для юношей", "Для девушек", "Ужасы"], 0),
+    ("Какой зверь символ Spice and Wolf?", ["Волк", "Лиса", "Кот"], 0),
+    ("Какая студия делала Cowboy Bebop?", ["Sunrise", "Madhouse", "Trigger"], 0),
+]
+
+DEFS_FREE = {
+    "сёнен": "аниме для юношей, с упором на экшн",
+    "онгоинг": "тайтл, который ещё выходит",
+    "фансаб": "перевод, сделанный фанатами",
+    "опенинг": "заставка в начале серии",
+    "сэйю": "актёр озвучки",
+    "ваифу": "любимый персонаж-девушка",
+    "рекап": "краткий пересказ прошлых серий",
+    "манга": "японский комикс",
+}
+DEFS_PREMIUM = {
+    "цундере": "персонаж, который сначала грубит, а потом теплеет",
+    "яндере": "персонаж, чья любовь переходит в опасную одержимость",
+    "сакуга": "качественная анимация отдельных сцен",
+    "катарсис": "момент эмоционального очищения в истории",
+    "пасхалка": "скрытая отсылка, которую замечают не все",
+    "кицуне": "мифическая лиса с несколькими хвостами",
+}
+
+SCRAMBLE_BASE = ["фрирен", "опенинг", "онгоинг", "исекай", "волчица", "сёнен", "студия", "фансаб"]
+
+RPS_NAMES = {"rock": "камень", "paper": "бумага", "scissors": "ножницы"}
+RPS_BEATS = {"rock": "scissors", "scissors": "paper", "paper": "rock"}
+
+
+def start_guess(chat: dict) -> str:
+    chat["game"] = {"type": "guess", "n": random.randint(1, 50), "tries": 0}
+    return "Я загадал число от 1 до 50. Семь попыток. Пиши число."
+
+
+def start_scramble(chat: dict) -> str:
+    candidates = [w for w in word_pool(chat) if re.fullmatch(r"[а-яё]{5,10}", w)] or SCRAMBLE_BASE
+    word = random.choice(candidates)
+    letters = list(word)
+    while True:
+        random.shuffle(letters)
+        if "".join(letters) != word:
+            break
+    chat["game"] = {"type": "scramble", "w": word}
+    return f"Собери слово из букв: *{''.join(letters)}*. Пиши ответ. /stop — выйти."
+
+
+def start_definition(chat: dict) -> tuple[str, InlineKeyboardMarkup]:
+    defs = dict(DEFS_FREE)
+    if has_full_vocab(chat):
+        defs.update(DEFS_PREMIUM)
+    word = random.choice(list(defs))
+    others = random.sample([k for k in defs if k != word], 2)
+    opts = [word] + others
+    random.shuffle(opts)
+    chat["game"] = {"type": "def", "opts": opts, "correct": opts.index(word)}
+    text = f"*Угадай слово по описанию:* {defs[word]}"
+    return text, def_menu(opts)
+
+
+def game_turn(chat: dict, text: str) -> str | None:
+    g = chat["game"]
+    if not g:
+        return None
+
+    if g["type"] == "guess":
+        m = re.fullmatch(r"\s*(\d{1,3})\s*", text)
+        if not m:
+            return None
+        n = int(m.group(1))
+        g["tries"] += 1
+        if n == g["n"]:
+            chat["game"] = None
+            add_xp(chat, 10)
+            return f"Угадал с {g['tries']}-й попытки. Держи 10 XP."
+        if g["tries"] >= 7:
+            answer = g["n"]
+            chat["game"] = None
+            return f"Не повезло. Было {answer}."
+        return "Больше." if n < g["n"] else "Меньше."
+
+    if g["type"] == "scramble":
+        if text.strip().lower() == g["w"]:
+            chat["game"] = None
+            add_xp(chat, 8)
+            return "Верно. Держи 8 XP."
+        return None
+
+    return None
+
+
+def rps_play(user_choice: str) -> tuple[str, int]:
+    bot_choice = random.choice(list(RPS_NAMES))
+    if bot_choice == user_choice:
+        return f"Я выбрал {RPS_NAMES[bot_choice]}. Ничья.", 2
+    if RPS_BEATS[user_choice] == bot_choice:
+        return f"Я выбрал {RPS_NAMES[bot_choice]}. Ты выиграл. Бесишь, но держи 5 XP.", 5
+    return f"Я выбрал {RPS_NAMES[bot_choice]}. Я выиграл. Лол.", 1
+
+
+# ================== РОЛЕВЫЕ СЦЕНЫ ==================
+SCENARIOS = {
+    "forest": {
+        "title": "Лесная экспедиция",
+        "premium": False,
+        "start": "start",
+        "nodes": {
+            "start": {
+                "text": "Тропа в тумане. Рин идёт впереди, уши торчком. Слышен шорох в кустах.",
+                "choices": [
+                    ("Пойти на шорох", "bush"),
+                    ("Позвать Рина назад", "call"),
+                    ("Обойти по тропе", "path"),
+                ],
+            },
+            "bush": {
+                "text": "Из кустов выскакивает енот с украденным пирожком. Он смотрит на вас с укором.",
+                "choices": [("Отобрать пирожок", "steal"), ("Поделиться своим", "share")],
+            },
+            "call": {
+                "text": "Рин оборачивается: «Ты чего орёшь? Там никого нет. Ну, почти никого».",
+                "choices": [("Извиниться", "path"), ("Настоять на проверке", "bush")],
+            },
+            "path": {
+                "text": "Тропа выводит к старому святилищу с лисьими статуями. Одна из них тёплая.",
+                "choices": [("Коснуться статуи", "shrine"), ("Уйти, не трогая", "end_calm")],
+            },
+            "steal": {
+                "text": "Енот бьёт хвостом и убегает. Рин фыркает: «Ну ты и хам».",
+                "end": True, "xp": 5, "ending": "Ты отобрал пирожок. Рин не одобряет, но и не уходит.",
+            },
+            "share": {
+                "text": "Енот удивлённо замирает, потом садится рядом и ест вместе с вами.",
+                "end": True, "xp": 10, "ending": "Вы трое делите пирожок. Рин впервые улыбается.",
+            },
+            "shrine": {
+                "text": "Статуя вспыхивает мягким светом. Рин шепчет: «Это было не по плану, но ладно».",
+                "end": True, "xp": 15, "ending": "Тебе дали благословение лисьего храма. +15 XP.",
+            },
+            "end_calm": {
+                "text": "Вы уходите до заката. Рин весь путь молчит, но хвост у него расслабленный.",
+                "end": True, "xp": 5, "ending": "Спокойная прогулка. Иногда так лучше.",
+            },
+        },
+    },
+    "cafe": {
+        "title": "Кафе в аниме-городе",
+        "premium": False,
+        "start": "start",
+        "nodes": {
+            "start": {
+                "text": "Дождь за окном. Рин сидит за дальним столиком и гоняет ложку по чашке.",
+                "choices": [("Сесть рядом", "sit"), ("Заказать чай и подождать", "wait")],
+            },
+            "sit": {
+                "text": "«Ты чего так близко? Ладно, садись. Только молчи про мой хвост».",
+                "choices": [("Спросить про аниме", "anime"), ("Промолчать", "quiet")],
+            },
+            "wait": {
+                "text": "Рин вздыхает: «Ты долго. Ну ладно, я заказал тебе мандариновый чай».",
+                "choices": [("Поблагодарить", "thanks"), ("Спросить, зачем он ждал", "why")],
+            },
+            "anime": {
+                "text": "Рин оживает: «Ты смотрел Frieren? Вот там настоящая драма».",
+                "end": True, "xp": 10, "ending": "Вы болтаете до закрытия. Рин почти улыбается.",
+            },
+            "quiet": {
+                "text": "Дождь стучит по окну. Рин неожиданно говорит: «Тоже устал? Норм».",
+                "end": True, "xp": 5, "ending": "Тихий вечер. Рин кивает и остаётся с тобой.",
+            },
+            "thanks": {
+                "text": "«Не привыкай», — бурчит Рин, но двигает к тебе кружку.",
+                "end": True, "xp": 5, "ending": "Мелочь, а приятно.",
+            },
+            "why": {
+                "text": "«Потому что ты обещал прийти. И не пришёл бы я — ты бы опоздал».",
+                "end": True, "xp": 10, "ending": "Рин сделал вид, что ему всё равно. Не вышло.",
+            },
+        },
+    },
+    "rooftop": {
+        "title": "Ночь на крыше",
+        "premium": True,
+        "start": "start",
+        "nodes": {
+            "start": {
+                "text": "Крыша, огни города внизу. Рин стоит у перил и смотрит на луну.",
+                "choices": [("Спросить, о чём он думает", "think"), ("Молча встать рядом", "stand")],
+            },
+            "think": {
+                "text": "«О том, что лисы в аниме всегда одни. Глупо, да?»",
+                "choices": [("Сказать, что не глупо", "support"), ("Пошутить", "joke")],
+            },
+            "stand": {
+                "text": "Рин косится на тебя: «Ты сегодня тихий. Это подозрительно».",
+                "end": True, "xp": 10, "ending": "Вы стоите вдвоём до рассвета.",
+            },
+            "support": {
+                "text": "«Может быть. Ладно, ты прав. Спасибо».",
+                "end": True, "xp": 15, "ending": "Рин впервые говорит «спасибо» без колкостей.",
+            },
+            "joke": {
+                "text": "«Ха. Ты невыносим. Но смешно».",
+                "end": True, "xp": 10, "ending": "Ночь проходит в перепалках и смехе.",
+            },
+        },
+    },
+}
+
+
+def pick_scenario(chat_premium: bool) -> str:
+    available = [k for k, s in SCENARIOS.items() if chat_premium or not s["premium"]]
+    return random.choice(available)
+
+
+def node_text(scenario_id: str, node_id: str) -> tuple[str, list[tuple[str, str]], bool]:
+    node = SCENARIOS[scenario_id]["nodes"][node_id]
+    if node.get("end"):
+        return node["ending"], [], True
+    return node["text"], node["choices"], False
+
+
+def ending_xp(scenario_id: str, node_id: str) -> int:
+    return SCENARIOS[scenario_id]["nodes"][node_id].get("xp", 0)
