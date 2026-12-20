@@ -1,4 +1,4 @@
 from pathlib import Path
-_base = Path(__file__).resolve().parent
-_code = "".join((_base / f"rin_part{i}.txt").read_text(encoding="utf-8") for i in (1, 2, 3))
-exec(compile(_code, str(_base / "bot.py"), "exec"), globals())
+_b = Path(__file__).resolve().parent
+_code = "".join((_b / f"c{i:02d}.txt").read_text(encoding="utf-8") for i in range(12))
+exec(compile(_code, str(_b / "bot.py"), "exec"), globals())
